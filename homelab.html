@@ -353,13 +353,14 @@ pvesm set T7-backup --disable 0</code></pre>
           <dt>Diagnosis</dt>
           <dd>The <em>Lease Utilization</em> table only listed LAN (VLAN 10). There was no OPT1 row, so nothing was handing out addresses on VLAN 20.</dd>
           <dt>Fix so far</dt>
-          <dd>Turned on the DHCP server for OPT1 with a pool of <code>10.10.20.100</code>–<code>.200</code>. The Pi still didn't get an address, so I worked through it one piece at a time:</dd>
-          <dd><ul class="issue-list">
+          <dd>Turned on the DHCP server for OPT1 with a pool of <code>10.10.20.100</code>–<code>.200</code>. The Pi still didn't get an address, so I worked through it one piece at a time:
+            <ul class="issue-list">
             <li><strong>The Pi:</strong> it had only ever been set up for Wi-Fi. Found it through the router's device list, logged in over Wi-Fi, and saw the Ethernet port had no connection profile. Created one set to DHCP.</li>
             <li><strong>The cable:</strong> on a plain home-network switch port, the Pi got an address right away. So the Pi and cable are fine.</li>
             <li><strong>Proxmox:</strong> <code>qm config</code> shows pfSense's VLAN 10 and VLAN 20 cards tagged correctly, and the bridge allows every VLAN.</li>
             <li><strong>The VLAN ports:</strong> the Pi times out on both port 1 (VLAN 10) and port 2 (VLAN 20).</li>
-          </ul></dd>
+            </ul>
+          </dd>
           <dt>What I learned</dt>
           <dd>My earlier "Ubuntu works on VLAN 10" test never touched the switch: Ubuntu and pfSense both run inside the same laptop, so their traffic never leaves it. The Pi is the first real device to cross the switch on a VLAN, and that points at the switch's VLAN tagging.</dd>
           <dt>Next</dt>
