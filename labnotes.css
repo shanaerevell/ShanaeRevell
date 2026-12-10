@@ -297,7 +297,7 @@
   }
 
   .tier-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);   /* cards can't grow wider than the screen */
   }
 
   .issue-body {
@@ -318,6 +318,13 @@
 
   .lab-shots,
   .issue-shots {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));   /* two equal columns that never overflow */
   }
+}
+
+/* bulleted steps inside an issue */
+.issue-list {
+  margin: 8px 0 0 18px;
+  display: grid;
+  gap: 6px;
 }

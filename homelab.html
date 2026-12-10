@@ -15,7 +15,7 @@
 
   <!-- Same look as the main page, plus the styles only this page uses -->
   <link rel="stylesheet" href="style.css?v=37" />
-  <link rel="stylesheet" href="labnotes.css?v=1" />
+  <link rel="stylesheet" href="labnotes.css?v=4" />
 </head>
 
 <body>
@@ -54,10 +54,10 @@
     ========================== -->
     <div class="tier-tabs" role="tablist" aria-label="Lab tiers">
       <button type="button" class="tier-tab" role="tab" data-tier="tier-1">
-        Tier 1 · Foundation <span class="tab-status status-progress">In progress</span>
+        Tier 1 · Foundation <span class="tab-status status-progress">Complete</span>
       </button>
       <button type="button" class="tier-tab" role="tab" data-tier="tier-2">
-        Tier 2 · Routing &amp; Security <span class="tab-status">Not started</span>
+        Tier 2 · Routing &amp; Security <span class="tab-status status-progress">In progress</span>
       </button>
       <button type="button" class="tier-tab" role="tab" data-tier="tier-3">
         Tier 3 · Enterprise <span class="tab-status">Not started</span>
@@ -81,8 +81,7 @@
             <li class="done">First Ubuntu Server VM + snapshot</li>
             <li class="done">Automated weekly backups to a dedicated drive</li>
             <li class="done">VLAN-aware bridge in Proxmox</li>
-            <li>VLANs 10 / 20 / 30 on the managed switch</li>
-            <li>Raspberry Pi on VLAN 30</li>
+            <li class="done">Backups mount on their own after a reboot</li>
           </ul>
         </div>
 
@@ -124,14 +123,100 @@
               <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t1-vlan-after.jpg')">
                 <img src="images/homelab/t1-vlan-after-thumb.jpg" alt="Proxmox network page after: vmbr1 on nic0, VLAN aware Yes, comment lab trunk" />
               </button>
-              <figcaption>After: VLAN-aware vmbr1 on nic0 for lab traffic</figcaption>
+              <figcaption>First try: vmbr1 on the wrong port (see #4)</figcaption>
             </figure>
           </div>
         </div>
       </div>
 
       <!-- Troubleshooting log for this tier -->
-      <h3 class="log-title">Troubleshooting log <span class="log-count">3 entries</span></h3>
+      <h3 class="log-title">Troubleshooting log <span class="log-count">6 entries</span></h3>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#6</span>
+          <h4>Proxmox web page loaded blank</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>After the switch work, the Proxmox tab title loaded but the page stayed blank, in every browser and in private windows. pfSense, running on the same host, still worked.</dd>
+          <dt>Diagnosis</dt>
+          <dd>
+            Narrowed it down step by step:
+            <ul class="issue-list">
+              <li>The browser console showed <code>ERR_CONTENT_LENGTH_MISMATCH</code> on Proxmox's two largest script files: they were being cut off mid-download.</li>
+              <li>Ruled out the host from its own screen: the web service was <em>active (running)</em> with a clean log, the disk was only 16% full, and Proxmox served itself the full file (<code>200 2437076</code>).</li>
+              <li>Ruled out the network and the proxy: <code>curl</code> from my Mac got the full 2.4 MB file, and <code>scutil --proxy</code> showed no proxy on.</li>
+              <li>Found the difference: with <code>--compressed</code>, the way browsers ask for files, only 81 KB arrived.</li>
+              <li>The host console was full of <code>EXT4-fs error</code> messages from <code>sda1</code>. <code>lsblk</code> and <code>storage.cfg</code> showed that was the T7 backup drive, which Proxmox polls every 10 seconds.</li>
+            </ul>
+          </dd>
+          <dt>Cause</dt>
+          <dd>The T7 backup drive's file system was damaged again after being disturbed. The constant read errors were disrupting Proxmox's web service.</dd>
+          <dt>Fix</dt>
+          <dd>Same repair as #3: disabled the storage, unmounted it with <code>umount</code>, and ran <code>fsck.ext4 -fy /dev/sda1</code>. It only had to fix a free-block count. The page loaded right after.</dd>
+          <dt>Lesson</dt>
+          <dd>The symptom can be far from the cause: a blank web page traced back to a USB drive. Compare what works with what doesn't (curl vs. browser, compressed vs. not) until one difference is left.</dd>
+        </dl>
+        <div class="issue-shots">
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t1-blank-host-checks.jpg')">
+            <img src="images/homelab/t1-blank-host-checks.jpg" alt="ThinkPad console: pveproxy active (running), disk 16% used, and curl to localhost returning the full 2437076-byte file" />
+          </button>
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t1-blank-journal.jpg')">
+            <img src="images/homelab/t1-blank-journal.jpg" alt="journalctl for pveproxy: clean stops and starts with no errors" />
+          </button>
+        </div>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#5</span>
+          <h4>Weekly backup failed: drive not mounted</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Nov 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The Sunday 1:00 AM backup failed with <code>could not activate storage 'T7-backup' … is expected to be a mount point but is not mounted</code>.</dd>
+          <dt>What it means</dt>
+          <dd>The backup folder existed, but the drive wasn't attached to it, so Proxmox refused to write there. That check is a safety feature: it stops backups from silently filling the system disk.</dd>
+          <dt>Cause</dt>
+          <dd>Two things. The drive kept dropping off: the system log showed it connecting at slow USB 2 speed, then disconnecting about 30 seconds later, which pointed to the cable or port. And the system had never been told to mount the drive at startup (there's no entry for it in <code>/etc/fstab</code>), so even a healthy drive wouldn't have come back after a reboot.</dd>
+          <dt>Fix</dt>
+          <dd>A new cable got the drive connecting at full USB 3 speed and staying connected. <code>fsck</code> came back clean. Added an <code>/etc/fstab</code> entry with <code>nofail</code> (so a missing drive can't stop the server booting), turned the storage back on, and a manual backup of both VMs finished in about 12 minutes. Moved the internal drive to the top of the boot order, then rebooted to prove it: the drive mounted on its own and both VMs started by themselves.</dd>
+          <dt>Lesson</dt>
+          <dd>A backup that silently stops is worse than no backup. Check the backup job's status after any hardware change, and don't call something "survives a reboot" until you've actually rebooted. Also check the boot order: the first reboot hung on a blinking cursor, most likely because the laptop tried to start from the backup drive.</dd>
+        </dl>
+        <div class="issue-shots">
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t1-backup-failed.jpg')">
+            <img src="images/homelab/t1-backup-failed.jpg" alt="Proxmox task log: VM 100 backup failed because T7-backup is not mounted" />
+          </button>
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t1-backup-ok.jpg')">
+            <img src="images/homelab/t1-backup-ok.jpg" alt="Proxmox after the fix: T7-backup storage online and the manual backup job finished OK in about 12 minutes" />
+          </button>
+        </div>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#4</span>
+          <h4>Built the VLAN bridge on the wrong network port</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Nov 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>I created a VLAN-aware bridge (<code>vmbr1</code>) on <code>nic0</code>, expecting it to reach the managed switch. It didn't.</dd>
+          <dt>Cause</dt>
+          <dd><code>nic0</code> is the USB adapter (its alternate name starts with <code>enx</code>, which Linux uses for USB network adapters). It goes to the Wi-Fi extender. The built-in port, <code>nic1</code>, is the one cabled to the switch.</dd>
+          <dt>Fix</dt>
+          <dd>Turned on VLAN-aware on the existing bridge <code>vmbr0</code>, which already runs on <code>nic1</code>, and used it for the lab VLANs. The extra <code>vmbr1</code> gets removed.</dd>
+          <dt>Lesson</dt>
+          <dd>Confirm which physical port is which before building on it. Check the interface names, or unplug a cable and watch which link goes down.</dd>
+        </dl>
+      </article>
 
       <article class="issue">
         <header class="issue-head">
@@ -175,7 +260,7 @@ pvesm set T7-backup --disable 0</code></pre>
         <header class="issue-head">
           <span class="issue-num">#2</span>
           <h4>Lost the network after moving the switch to a wall jack</h4>
-          <span class="issue-status open">Investigating</span>
+          <span class="issue-status resolved">Resolved</span>
           <span class="issue-date">Nov 2026</span>
         </header>
         <dl class="issue-body">
@@ -183,10 +268,10 @@ pvesm set T7-backup --disable 0</code></pre>
           <dd>The Proxmox web page stopped loading. The link light was up, but <code>ping 192.168.1.254</code> returned <em>Destination Host Unreachable</em>.</dd>
           <dt>Diagnosis</dt>
           <dd>Ruled out the host: <code>ip -br link</code> showed the adapter UP, and other wired devices still got addresses from the router. The problem is in the wall-jack path.</dd>
-          <dt>Workaround</dt>
-          <dd>Rolled the uplink back to the previous path. Everything came back with no config changes.</dd>
-          <dt>Next</dt>
-          <dd>Trace the wall jack to the router, one cable at a time.</dd>
+          <dt>Fix</dt>
+          <dd>Moved the switch's uplink back to the Wi-Fi extender. Everything came back with no config changes, and the switch, Proxmox and every lab VLAN have been online through that path since.</dd>
+          <dt>Lesson</dt>
+          <dd>When a change breaks things, roll back to the last setup that worked first, then investigate. The wall jack itself is left unused for now.</dd>
         </dl>
       </article>
 
@@ -216,8 +301,11 @@ pvesm set T7-backup --disable 0</code></pre>
         <div class="lab-card">
           <h3>Progress</h3>
           <ul class="checklist">
-            <li>pfSense VM: WAN plus a VLAN trunk for the lab</li>
-            <li>VLAN 20 / 30 interfaces with DHCP</li>
+            <li class="done">pfSense VM: WAN plus a VLAN trunk for the lab</li>
+            <li class="done">VLAN 10 / 20 interfaces with DHCP</li>
+            <li>Managed switch tagging VLANs 10 and 20 (configured, not yet passing traffic; see #6)</li>
+            <li class="done">Ubuntu VM on VLAN 10: gets an address, reaches the internet (inside Proxmox)</li>
+            <li>Raspberry Pi on VLAN 20</li>
             <li>DNS for the lab</li>
             <li>Firewall rules: the Pi can't reach management</li>
             <li>WireGuard VPN from my phone</li>
@@ -227,13 +315,178 @@ pvesm set T7-backup --disable 0</code></pre>
         <div class="lab-card">
           <h3>Screenshots</h3>
           <div class="lab-shots">
+            <figure>
+              <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t2-pfsense-console.jpg')">
+                <img src="images/homelab/t2-pfsense-console.jpg" alt="pfSense console: WAN 192.168.1.218, LAN 10.10.10.1/24, OPT1 10.10.20.1/24" />
+              </button>
+              <figcaption>pfSense routing three networks: home (WAN), VLAN 10, VLAN 20</figcaption>
+            </figure>
             <div class="placeholder-box">Firewall rules<br />coming soon</div>
-            <div class="placeholder-box">VPN<br />coming soon</div>
           </div>
         </div>
       </div>
-      <h3 class="log-title">Troubleshooting log <span class="log-count">no entries yet</span></h3>
-      <p class="log-empty">Nothing has broken here yet. Give it time.</p>
+
+      <!-- Network plan -->
+      <div class="lab-card" style="margin-bottom: 34px;">
+        <h3>Network plan: router-on-a-stick</h3>
+        <dl class="issue-body">
+          <dt>VLAN 1</dt><dd>Home network, <code>192.168.1.0/24</code>. pfSense's WAN side and Proxmox management.</dd>
+          <dt>VLAN 10</dt><dd>Lab servers, <code>10.10.10.0/24</code>, gateway <code>10.10.10.1</code>, DHCP .100–.200.</dd>
+          <dt>VLAN 20</dt><dd>Clients, Active Directory and the Pi, <code>10.10.20.0/24</code>, gateway <code>10.10.20.1</code>, DHCP .100–.200.</dd>
+          <dt>Switch</dt><dd>Port 1: VLAN 10 only. Port 2: VLAN 20 only (the Pi). Port 4: the trunk to Proxmox, home network untagged plus VLANs 10 and 20 tagged. Ports 3 and 5 stay on the home network.</dd>
+          <dt>Why</dt><dd>One physical port carries every VLAN as tagged traffic. Proxmox tags each pfSense network card, so there's no extra hardware or paid software.</dd>
+        </dl>
+      </div>
+
+      <h3 class="log-title">Troubleshooting log <span class="log-count">6 entries</span></h3>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#6</span>
+          <h4>The Pi couldn't get an address on the lab VLANs</h4>
+          <span class="issue-status open">Investigating</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The Ubuntu VM on VLAN 10 showed up in pfSense's DHCP leases, but the Raspberry Pi on VLAN 20 never did.</dd>
+          <dt>Diagnosis</dt>
+          <dd>The <em>Lease Utilization</em> table only listed LAN (VLAN 10). There was no OPT1 row, so nothing was handing out addresses on VLAN 20.</dd>
+          <dt>Fix so far</dt>
+          <dd>Turned on the DHCP server for OPT1 with a pool of <code>10.10.20.100</code>–<code>.200</code>. The Pi still didn't get an address, so I worked through it one piece at a time:</dd>
+          <dd><ul class="issue-list">
+            <li><strong>The Pi:</strong> it had only ever been set up for Wi-Fi. Found it through the router's device list, logged in over Wi-Fi, and saw the Ethernet port had no connection profile. Created one set to DHCP.</li>
+            <li><strong>The cable:</strong> on a plain home-network switch port, the Pi got an address right away. So the Pi and cable are fine.</li>
+            <li><strong>Proxmox:</strong> <code>qm config</code> shows pfSense's VLAN 10 and VLAN 20 cards tagged correctly, and the bridge allows every VLAN.</li>
+            <li><strong>The VLAN ports:</strong> the Pi times out on both port 1 (VLAN 10) and port 2 (VLAN 20).</li>
+          </ul></dd>
+          <dt>What I learned</dt>
+          <dd>My earlier "Ubuntu works on VLAN 10" test never touched the switch: Ubuntu and pfSense both run inside the same laptop, so their traffic never leaves it. The Pi is the first real device to cross the switch on a VLAN, and that points at the switch's VLAN tagging.</dd>
+          <dt>Next</dt>
+          <dd>Check the switch's 802.1Q VLAN membership and port PVID pages, and capture traffic on the Proxmox uplink with <code>tcpdump</code> to see whether tagged VLAN 20 frames arrive.</dd>
+        </dl>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#5</span>
+          <h4>Switch login page kept looping back to the password box</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The switch accepted the password, then sent me straight back to the login page. Every try left a session open until it said "max sessions reached."</dd>
+          <dt>Diagnosis</dt>
+          <dd>
+            Worked through it one layer at a time:
+            <ul class="issue-list">
+              <li>An SSH port forward (<code>-L</code>) loops by design: after login, the switch redirects the browser to its own address, which the tunnel doesn't cover. Switched to a SOCKS proxy (<code>-D</code>).</li>
+              <li><code>ping</code> answered, but <code>curl</code> to the web page returned nothing, so the web service itself was stuck. A factory reset cleared it.</li>
+              <li>It still looped from my Mac with no proxy at all. A different laptop, plugged straight into the switch, logged in on the first try.</li>
+            </ul>
+          </dd>
+          <dt>Cause</dt>
+          <dd>The switch was fine. The loop came from the Mac's browser session handling, made worse by the earlier tunnel attempts.</dd>
+          <dt>Fix</dt>
+          <dd>Did the whole switch setup from the second laptop: new admin password, then 802.1Q VLANs 10 and 20 with the port memberships and PVIDs in the network plan above.</dd>
+          <dt>Lesson</dt>
+          <dd>Swap one piece at a time. Testing from a second device took minutes and proved where the problem wasn't.</dd>
+        </dl>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#4</span>
+          <h4>Couldn't find the managed switch on the network</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The Netgear GS305E didn't show up in the router's device list, so I couldn't open its settings page.</dd>
+          <dt>Cause</dt>
+          <dd>It hadn't gotten an address from the router, so it sat on its factory address, <code>192.168.0.239</code>. That's a different network from my home network (<code>192.168.1.x</code>), so my Mac couldn't reach it.</dd>
+          <dt>Fix</dt>
+          <dd>
+            First reached it by giving Proxmox a temporary second address on that network:
+            <pre><code>ip addr add 192.168.0.100/24 dev vmbr0</code></pre>
+            After a power cycle, the switch picked up a normal home address from the router. Netgear's Switch Discovery Tool found it, and I confirmed it was really the switch by matching the MAC address in <code>arp -a</code> to the label on the bottom.
+          </dd>
+          <dt>Lesson</dt>
+          <dd>Use the vendor's discovery tool first: it finds the device by broadcast, whatever address it's on. Then give network gear a fixed address so it can't move.</dd>
+        </dl>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#3</span>
+          <h4>pfSense's web page was blocked from my home network</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>From my Mac I couldn't reach pfSense's admin page at its WAN address.</dd>
+          <dt>Cause</dt>
+          <dd>pfSense expects its WAN to face the internet, so by default it blocks private (RFC 1918) and bogon addresses there and allows nothing in. In my lab the "WAN" is my home network, which uses private addresses.</dd>
+          <dt>Fix</dt>
+          <dd>Turned off <em>Block private networks</em> and <em>Block bogon networks</em> on WAN, and added one allow rule: TCP from <code>192.168.1.0/24</code> to the WAN address on port 443 (HTTPS) only.</dd>
+          <dt>Lesson</dt>
+          <dd>Defaults assume a real internet edge. In a lab behind a home router, open only the one port you need, from only the network you trust.</dd>
+        </dl>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#2</span>
+          <h4>The installer picked the wrong port for the internet side</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The installer set <code>vtnet1</code> as WAN, and pfSense couldn't get online.</dd>
+          <dt>Cause</dt>
+          <dd><code>vtnet1</code> is the network card tagged for VLAN 10, the lab side. The untagged card that reaches my home network is <code>vtnet0</code>.</dd>
+          <dt>Fix</dt>
+          <dd>Restarted the install and set WAN = <code>vtnet0</code>, LAN = <code>vtnet1</code> (VLAN 10), OPT1 = <code>vtnet2</code> (VLAN 20).</dd>
+          <dt>Lesson</dt>
+          <dd>Before assigning interfaces, match each <code>vtnetX</code> to its <code>netX</code> line on the VM's Hardware tab, including its VLAN tag.</dd>
+        </dl>
+        <div class="issue-shots">
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t2-pfsense-wrong-wan.jpg')">
+            <img src="images/homelab/t2-pfsense-wrong-wan.jpg" alt="Netgate installer showing WAN set to vtnet1, the wrong interface" />
+          </button>
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t2-pfsense-console.jpg')">
+            <img src="images/homelab/t2-pfsense-console.jpg" alt="pfSense console after the fix: WAN on vtnet0" />
+          </button>
+        </div>
+      </article>
+
+      <article class="issue">
+        <header class="issue-head">
+          <span class="issue-num">#1</span>
+          <h4>pfSense installer froze partway through</h4>
+          <span class="issue-status resolved">Resolved</span>
+          <span class="issue-date">Dec 2026</span>
+        </header>
+        <dl class="issue-body">
+          <dt>Problem</dt>
+          <dd>The Netgate installer stopped responding during setup.</dd>
+          <dt>Cause</dt>
+          <dd>The VM's Summary page showed memory at 100% of 2 GB. The online installer runs entirely in memory, so it ran out.</dd>
+          <dt>Fix</dt>
+          <dd>Raised the VM to 4 GB, turned off memory ballooning, and set the CPU type to <code>x86-64-v2-AES</code>. The install then finished. Next: drop it back to 2 GB, since the installed system needs far less than the installer.</dd>
+          <dt>Lesson</dt>
+          <dd>When an install hangs, check the VM's resource graphs before blaming the software.</dd>
+        </dl>
+        <div class="issue-shots">
+          <button type="button" class="screenshot-button" onclick="openImage('images/homelab/t2-pfsense-ram-100.jpg')">
+            <img src="images/homelab/t2-pfsense-ram-100.jpg" alt="Proxmox summary: pfSense memory at 100.63% of 2 GB" />
+          </button>
+        </div>
+      </article>
     </section>
 
     <!-- =========================
